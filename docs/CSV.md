@@ -38,7 +38,7 @@ versione;tipo;id;data;ordine;cripto;quantita;prezzo_unitario_eur;commissioni_eur
 
 | Tipo | Campi oltre a `versione` e `tipo` | Significato |
 | --- | --- | --- |
-| `configurazione` | `data` | Una sola riga, data della situazione iniziale. Gli altri campi sono vuoti. |
+| `configurazione` | `data` | Una sola riga con la data della situazione iniziale. In v2 è ammessa la scelta sul riporto 2025 in `dati_estesi`. |
 | `iniziale` | `id`, `data`, `ordine`, `cripto`, `quantita`, `prezzo_unitario_eur`, `data_acquisto_originale` | Lotto residuo: `data` coincide con l'apertura e il prezzo è il costo unitario fiscale storico documentato, esclusi gli oneri. |
 | `acquisto` | `id`, `data`, `ordine`, `cripto`, `quantita`, `prezzo_unitario_eur`, `commissioni_eur` | Acquisto contro euro; il prezzo è unitario, non il totale. Le commissioni incidono sul costo gestionale. |
 | `vendita` | Come `acquisto` | Cessione contro euro; il prezzo è lordo fiscale. Le commissioni incidono soltanto sul risultato gestionale. |
@@ -50,7 +50,13 @@ versione;tipo;id;data;ordine;cripto;quantita;prezzo_unitario_eur;commissioni_eur
 
 Apertura e operazioni devono ricadere nel 2025 o 2026; nessuna operazione può precedere l'apertura. Le date originarie dei lotti non possono essere successive all'apertura. Le minusvalenze pregresse hanno anno dal 2021 al 2025, precedente all'anno di apertura; massimo una riga per anno. La scadenza è verificata nel calcolo.
 
-## Contenuto di `dati_estesi`
+## Riporto della perdita 2025 nella configurazione
+
+Per le sessioni che iniziano nel 2025, la perdita calcolata in quell’anno è esclusa dal 2026 fino a conferma. La scelta esplicita usa il formato 2. Un esempio di `dati_estesi` della riga `configurazione` per una perdita di 100 € è `{"loss2025":{"decision":"include","basis":"100/1"}}`. I valori ammessi sono `include` (dichiarata e utilizzabile) ed `exclude` (esclusa). La frazione ridotta positiva identifica l’importo esatto. Se l’importo ricalcolato cambia, la scelta decade. Senza scelta il campo resta vuoto, anche nei vecchi CSV. Per aprire file che contengono la scelta usa la versione aggiornata del sito.
+
+Il limite di 5 MiB riguarda i file da importare e le sessioni ricaricabili. Il prospetto di consultazione può essere più grande, perché include il dettaglio di tutti i lotti.
+
+## Contenuto di `dati_estesi` per le operazioni
 
 | Campo JSON | Impiego |
 | --- | --- |

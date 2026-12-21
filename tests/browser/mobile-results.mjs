@@ -236,8 +236,37 @@ export async function verifyMobileResults({ page, label, mobile, artifacts, resu
   await checkNoOverflow();
   assert.deepEqual(await sessionSnapshot('paginated-session'), parseCsv(exportCsv(manyRows)), 'Pagination must not discard records during save.');
 
+  const previousLoss = base({ version: 1, initialLots: [lot('opening', 'BTC', '2', '200')], transactions: [
+    operation('old-loss', { date: '2025-03-01', type: 'vendita', unitPrice: '100' }),
+    operation('gain', { type: 'vendita', unitPrice: '350' })
+  ] });
+  await importSession(previousLoss);
+  const choice = page.locator('#loss-2025');
+  const currentTax = async () => compact(await page.locator('#metric-tax').textContent());
+  assert.equal(await choice.inputValue(), 'pending');
+  assert.equal(await currentTax(), '49,50 €');
+  await checkNoOverflow();
+  await choice.selectOption('include');
+  assert.equal(await currentTax(), '16,50 €');
+  const confirmed = await sessionSnapshot('loss-confirmed');
+  assert.equal(confirmed.version, 2);
+  assert.deepEqual(confirmed.loss2025, { decision: 'include', basis: '100/1' });
+  await choice.selectOption('exclude');
+  assert.equal(await currentTax(), '49,50 €');
+  await importSession(confirmed);
+  assert.equal(await choice.inputValue(), 'include');
+  assert.equal(await currentTax(), '16,50 €');
+  await activate(page.locator('#show-all-years'));
+  await activate(record('old-loss').locator('[data-edit]'));
+  await page.locator('#field-unitPrice').fill('101');
+  await activate(page.locator('#entry-form button[type=submit]'));
+  assert.equal(await choice.inputValue(), 'pending');
+  assert.equal(await currentTax(), '49,50 €');
+  assert.equal((await sessionSnapshot('loss-changed')).loss2025, undefined);
+
   const priorOnly = base({ transactions: [operation('prior-only', { date: '2025-01-02', unitPrice: '10' })] });
   await importSession(priorOnly);
+  assert.equal(await choice.isVisible(), false);
   assert.equal(await records().count(), 0);
   assert.match(compact(await page.locator('#ledger-content').textContent()), /2026/);
   assert.match(compact(await page.locator('#ledger-content').textContent()), /tutti gli anni/i);
@@ -254,6 +283,6 @@ export async function verifyMobileResults({ page, label, mobile, artifacts, resu
   await pdf.saveAs(pdfPath);
   assert.equal((await readFile(pdfPath)).subarray(0, 5).toString(), '%PDF-');
   results.push({ label, status: 'passed', trustedTouches: touches.filter(event => event.pointerType === 'touch').length,
-    checks: ['annual figures', 'visible balances', 'LIFO disposal detail', 'year and asset filters', 'all-year session export',
+    checks: ['annual figures', 'loss confirmation and invalidation', 'visible balances', 'LIFO disposal detail', 'year and asset filters', 'all-year session export',
       '25-row pagination', 'estimated opening costs', 'long names and values', 'responsive views', 'menu and keyboard', 'PDF download'] });
 }

@@ -1,3 +1,4 @@
+import { validLossDecision, missingEuroValue, euroValueError, feeGroupId } from './session-rules.js';
 import { Decimal } from './decimal.js';
 
 const ZERO = Decimal.from('0');
@@ -38,6 +39,9 @@ export function validateDataset(data) {
     return [{ location: 'dataset', message: 'Il dataset deve essere un oggetto.' }];
   }
   if (data.version !== 1 && data.version !== 2) report('version', 'Versione del formato non supportata: usa 1 oppure 2.');
+  if (Object.hasOwn(data, 'loss2025') && (data.version !== 2 || !validLossDecision(data.loss2025))) {
+    report('loss2025', 'La scelta sul riporto della perdita 2025 richiede una configurazione valida in formato 2.');
+  }
   const openingValid = isDate(data.openingDate) && data.openingDate >= '2025-01-01' && data.openingDate <= '2026-12-31';
   if (!openingValid) report('openingDate', 'La data di apertura deve essere compresa tra 2025-01-01 e 2026-12-31.');
   const collections = ['initialLots', 'transactions', 'carryLosses'];
@@ -108,10 +112,24 @@ export function validateDataset(data) {
     if (isAsset(lot.asset) && quantity) balances.set(lot.asset, (balances.get(lot.asset) || ZERO).add(quantity));
   });
 
+  const feeGroups = new Map();
   data.transactions.forEach((transaction, index) => {
     const location = 'transactions[' + index + ']';
     if (!checkObject(transaction, location)) return;
     checkId(transaction, location);
+    const source = transaction.source;
+    if (!source?.derived && missingEuroValue(source?.values, transaction.totalEur)) {
+      report(location + '.totalEur', euroValueError);
+    }
+    const groupId = feeGroupId(transaction);
+    if (source?.derived || source?.decisions?.feePolicy === 'separate_taxable_disposal') {
+      if (!groupId || typeof groupId !== 'string') {
+        report(location, 'Commissione senza riferimento valido. Ricarica il CSV della piattaforma.');
+      } else {
+        if (!feeGroups.has(groupId)) feeGroups.set(groupId, []);
+        feeGroups.get(groupId).push({ transaction, location });
+      }
+    }
     const dateValid = isDate(transaction.date) && transaction.date >= '2025-01-01' && transaction.date <= '2026-12-31'
       && (!openingValid || transaction.date >= data.openingDate);
     if (!dateValid) report(location + '.date', 'La data deve ricadere nel 2025 o 2026 e non precedere l’apertura.');
@@ -168,6 +186,21 @@ export function validateDataset(data) {
     }
   });
 
+  const sameAmount = (left, right) => typeof left === 'string' && typeof right === 'string'
+    && decimalPattern.test(left) && decimalPattern.test(right) && Decimal.from(left).cmp(right) === 0;
+  for (const [id, group] of feeGroups) {
+    const parent = group.find(item => !item.transaction.source.derived)?.transaction;
+    const fee = group.find(item => item.transaction.source.derived)?.transaction;
+    const values = parent?.source.values;
+    if (group.length !== 2 || !parent || !fee || parent.id !== id || parent.date !== fee.date
+      || fee.type !== 'vendita' || fee.order !== parent.order + 1 || fee.asset !== values.fee_currency
+      || fee.source.line !== parent.source.line || fee.source.values.fee_currency !== values.fee_currency
+      || !sameAmount(fee.quantity, values.fee_amount) || !sameAmount(fee.totalEur, values.fee_value_EUR)
+      || !sameAmount(fee.quantity, fee.source.values.fee_amount) || !sameAmount(fee.totalEur, fee.source.values.fee_value_EUR)) {
+      report(group[0].location, 'Operazione ' + id + ' e commissione separata mancanti o incoerenti. Riconcilia le due righe nel CSV della piattaforma.');
+    }
+  }
+
   goodTransactions.sort(chronological).forEach(transaction => {
     const balance = balances.get(transaction.asset) || ZERO;
     if (transaction.type === 'deposito_eur') return;
@@ -201,6 +234,7 @@ function calculateTax(data, calculatedRows, selectedYear) {
   let available = data.carryLosses.map(loss => ({ originYear: loss.year, amount: Decimal.from(loss.amount) }));
   const expired = [];
   let result;
+  let loss2025;
   for (const year of YEARS.filter(value => value >= openingYear && value <= selectedYear)) {
     expired.push(...available.filter(loss => loss.originYear + 4 < year));
     available = available.filter(loss => loss.originYear + 4 >= year).sort((left, right) => left.originYear - right.originYear);
@@ -222,9 +256,20 @@ function calculateTax(data, calculatedRows, selectedYear) {
       lossesUsed = lossesUsed.add(used);
     }
     available = available.filter(loss => loss.amount.cmp(ZERO) > 0);
-    if (currentLoss.cmp(ZERO) > 0) available.push({ originYear: year, amount: currentLoss });
+    if (currentLoss.cmp(ZERO) > 0) {
+      if (year === 2025) {
+        const basis = currentLoss.numerator + '/' + currentLoss.denominator;
+        const decision = data.loss2025?.basis === basis ? data.loss2025.decision : 'pending';
+        loss2025 = { basis, decision, displayAmount: currentLoss.toFixed(2) };
+      }
+      // The selected year's closing loss remains visible as a potential carry.
+      if (year === selectedYear || loss2025?.decision === 'include') {
+        available.push({ originYear: year, amount: currentLoss });
+      }
+    }
     const rate = year === 2025 ? 26 : 33;
     result = {
+      ...(loss2025 ? { loss2025 } : {}),
       year, rate, gains: gains.toString(), capitalGains: capitalGains.toString(), income: income.toString(), losses: losses.toString(), net: net.toString(),
       currentLoss: currentLoss.toString(), lossesUsed: lossesUsed.toString(), taxable: taxable.toString(),
       tax: taxable.mul(String(rate)).div('100').toFixed(2),
@@ -252,14 +297,15 @@ export function calculate(data, selectedYear = typeof data?.openingDate === 'str
     if (!portfolios.has(asset)) portfolios.set(asset, { asset, quantity: ZERO, cost: ZERO, fiscalCost: ZERO, lots: [] });
     return portfolios.get(asset);
   };
-  const addLot = (holding, { id, acquiredOn, order, quantity, fiscalCost, managementCost, initial = false, provenance, basisMethod }) => {
+  const addLot = (holding, { id, acquiredOn, order, quantity, fiscalCost, managementCost, initial = false, provenance, basisMethod, priority }) => {
     holding.quantity = holding.quantity.add(quantity);
     holding.cost = holding.cost.add(managementCost);
     holding.fiscalCost = holding.fiscalCost.add(fiscalCost);
     // A separate unique sequence also distinguishes the portions of a single
     // neutral exchange without altering the public transaction order.
+    const sequence = lotSequence++;
     holding.lots.push({ id, acquiredOn, order, quantity, unitCost: fiscalCost.div(quantity),
-      initial, lotSequence: lotSequence++, provenance,
+      initial, priority: priority ?? sequence, lotSequence: sequence, provenance,
       ...(basisMethod === 'estimated_average' ? { basisMethod } : {}) });
   };
   const consumeLots = (holding, quantity) => {
@@ -270,7 +316,8 @@ export function calculate(data, selectedYear = typeof data?.openingDate === 'str
     // Opening holdings precede purchases on the opening date. Historical neutral
     // transfers retain the acquisition date and the source lot's relative order.
     holding.lots.sort((left, right) => right.acquiredOn.localeCompare(left.acquiredOn)
-      || Number(left.initial) - Number(right.initial) || right.order - left.order || right.lotSequence - left.lotSequence);
+      || Number(left.initial) - Number(right.initial) || right.order - left.order
+      || right.priority - left.priority || right.lotSequence - left.lotSequence);
     for (const lot of holding.lots) {
       if (remaining.cmp(ZERO) === 0) break;
       const used = lot.quantity.min(remaining);
@@ -344,12 +391,16 @@ export function calculate(data, selectedYear = typeof data?.openingDate === 'str
         const target = getHolding(transaction.receivedAsset);
         const receivedQuantity = Decimal.from(transaction.receivedQuantity);
         const receivedBeforeQuantity = target.quantity;
-        for (const piece of consumed.pieces) {
+        // Consume newest first, insert oldest first. Equal-date portions of a
+        // new exchange thus keep source LIFO precedence. Historical transfers
+        // also keep that priority across partial transfers and reunions.
+        for (let index = consumed.pieces.length - 1; index >= 0; index--) {
+          const piece = consumed.pieces[index];
           const portion = piece.quantity.div(quantity);
           const historical = transaction.lotDatePolicy === 'historical';
           addLot(target, { id: transaction.id, acquiredOn: historical ? piece.acquiredOn : transaction.date,
             order: historical ? piece.order : transaction.order, initial: historical && piece.initial,
-            basisMethod: piece.basisMethod,
+            priority: historical ? piece.priority : undefined, basisMethod: piece.basisMethod,
             quantity: receivedQuantity.mul(portion), fiscalCost: piece.cost, managementCost: managementCostBasis.mul(portion),
             provenance: { lotId: piece.id, acquiredOn: piece.acquiredOn, order: piece.order,
               asset: transaction.asset, originLotId: piece.provenance?.originLotId ?? piece.id,
@@ -406,6 +457,15 @@ export function calculate(data, selectedYear = typeof data?.openingDate === 'str
       cost: holding.cost.toString(), fiscalCost: fiscal.toString(), fiscalAverage: average(fiscal, holding.quantity).toString() };
   });
   const warnings = [];
+  if (tax.loss2025) {
+    const status = {
+      pending: 'da confermare, esclusa dalla compensazione 2026',
+      include: 'confermata come dichiarata e utilizzabile nel 2026',
+      exclude: 'esclusa dalla compensazione 2026 per scelta dell’utente'
+    }[tax.loss2025.decision];
+    const amount = tax.loss2025.displayAmount === '0.00' ? 'inferiore a 0,005 €' : 'di ' + tax.loss2025.displayAmount.replace('.', ',') + ' €';
+    warnings.push('Minusvalenza 2025 calcolata ' + amount + ', ' + status + '.');
+  }
   if (data.initialLots.some(lot => lot.basisMethod === 'estimated_average')) warnings.push('Sono presenti saldi iniziali a prezzo medio storico stimato, con date di acquisto non disponibili. I risultati e l’imposta sono indicativi: i singoli lotti LIFO iniziali non sono ricostruiti. Puoi correggere i costi nella Situazione iniziale.');
   if (!data.openingDate.endsWith('-01-01')) warnings.push('Il riepilogo annuale comprende solo le operazioni dalla data di apertura: per l’imposta annuale occorre includere tutte le operazioni dell’anno.');
   if (tax.expiredLosses.length) warnings.push('Le minusvalenze pregresse scadute sono escluse dalla compensazione.');

@@ -1,3 +1,4 @@
+import { missingEuroValue, euroValueError } from './session-rules.js';
 import { EXCHANGE_CSV_COLUMNS } from './exchange-csv.js';
 
 const DECIMAL = /^\d+(?:\.\d+)?$/;
@@ -256,6 +257,7 @@ export function convertExchangeCsv(parsed, currentDataset, options = {}) {
       };
       if (!positive(transaction.quantity)) throw new Error('La quantità finale deve essere maggiore di zero.');
       const totalEur = override && has(override, 'totalEur') ? override.totalEur : kind === 'buy' ? value.sent_value_EUR : value.received_value_EUR;
+      if (missingEuroValue(value, totalEur)) throw new Error(euroValueError);
       let treatment = 'not_applicable';
       if (kind === 'trade') {
         treatment = options.swapTreatments[swapKey(value)];

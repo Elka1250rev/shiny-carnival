@@ -1,8 +1,9 @@
+import { buildPdfReportData } from '../dist/pdf-report.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { calculate, validateDataset } from '../dist/engine.js';
-import { parseCsv, exportCsv, exportReportCsv, parseImport } from '../dist/csv.js';
+import { parseCsv, exportCsv, exportReportCsv, exportReportBlob, parseImport } from '../dist/csv.js';
 
 test('the documented CSV reconstructs the actual fiscal result and the same portfolio after export', async () => {
   const example = await readFile(new URL('../examples/esempio.csv', import.meta.url), 'utf8');
@@ -18,7 +19,7 @@ test('the documented CSV reconstructs the actual fiscal result and the same port
 });
 
 test('an annual loss and a previously declared residue survive CSV and offset the following year', () => {
-  const input = { version: 1, openingDate: '2025-01-01', initialLots: [
+  const input = { version: 2, loss2025: { decision: 'include', basis: '200/1' }, openingDate: '2025-01-01', initialLots: [
     { id: 'lotto-1', asset: 'BTC', acquiredOn: '2024-05-01', order: 1, quantity: '2', unitCost: '1000' },
   ], transactions: [
     { id: 'vendita-2025', date: '2025-03-01', order: 1, type: 'vendita', asset: 'BTC', quantity: '1', unitPrice: '800', fees: '10' },
@@ -153,4 +154,70 @@ test('seeded multiasset CSV round trips preserve full-liquidation results at 18-
       assert.ok(report.includes('"tx; ""è""-'));
     }
   }
+});
+
+const movement = (order, type, asset, unitPrice, extra = {}) => ({
+  id: 'T' + order, order, date: '2026-03-01', type, asset, quantity: '1', unitPrice, fees: '0', ...extra
+});
+const session = transactions => ({ version: 2, openingDate: '2025-01-01', initialLots: [], carryLosses: [], transactions });
+const swap = (order, asset, receivedAsset, quantity = '2', lotDatePolicy = 'historical') =>
+  movement(order, 'permuta_neutrale', asset, '0', { receivedAsset, receivedQuantity: quantity, quantity, lotDatePolicy });
+
+test('same-date exchange lots retain LIFO priority through whole, split and reunited historical transfers', () => {
+  const start = [movement(1, 'acquisto', 'A', '100'), movement(2, 'acquisto', 'A', '200'),
+    swap(3, 'A', 'B', '2', 'exchange')];
+  for (const hops of [[], [swap(4, 'B', 'C')], [swap(4, 'B', 'C'), swap(5, 'C', 'D')],
+    [swap(4, 'B', 'D', '1'), swap(5, 'B', 'D', '1')]]) {
+    const target = hops.at(-1)?.receivedAsset ?? 'B';
+    const transactions = [...start, ...hops, movement(6, 'vendita', target, '300')];
+    const input = session(transactions.reverse());
+    const result = calculate(parseCsv(exportCsv(input)), 2026);
+    assert.equal(result.rows.at(-1).lotDetails[0].provenance.originLotId, 'T2');
+    assert.equal(result.rows.at(-1).costBasis, '200');
+    assert.equal(result.tax.net, '100');
+    assert.equal(result.tax.tax, '33.00');
+    assert.equal(result.holdings.find(h => h.asset === target).fiscalCost, '100');
+  }
+});
+
+test('a calculated 2025 loss defaults to pending and a changed amount invalidates confirmation', () => {
+  const data = session([movement(1, 'acquisto', 'A', '200', { date: '2025-01-01', quantity: '2' }),
+    movement(2, 'vendita', 'A', '100', { date: '2025-01-01' }), movement(3, 'vendita', 'A', '350')]);
+  for (const version of [1, 2]) {
+    const old = parseCsv(exportCsv({ ...data, version }));
+    const result = calculate(old, 2026);
+    assert.equal(result.tax.loss2025.decision, 'pending');
+    assert.equal(result.tax.tax, '49.50');
+    assert.deepEqual(result.tax.remainingLosses, []);
+    assert.match(result.warnings.join(' '), /2025.*da confermare/);
+  }
+  for (const decision of ['exclude', 'include']) {
+    data.loss2025 = { decision, basis: calculate(data, 2025).tax.loss2025.basis };
+    const restored = parseCsv(exportCsv(data));
+    const result = calculate(restored, 2026);
+    assert.deepEqual(restored, data);
+    assert.equal(result.tax.tax, decision === 'include' ? '16.50' : '49.50');
+    const pdf = buildPdfReportData(result, data.openingDate);
+    assert.match(pdf.warnings.join(' '), decision === 'include' ? /confermata come dichiarata/ : /esclusa.*per scelta/);
+    restored.transactions[1].unitPrice = '100.000000000000000001';
+    assert.equal(calculate(restored, 2026).tax.loss2025.decision, 'pending');
+    assert.equal(calculate(restored, 2026).tax.lossesUsed, '0');
+  }
+  assert.throws(() => exportCsv({ ...data, version: 1 }), /formato 2/);
+  assert.throws(() => parseCsv(exportCsv(data).replace('100/1', '100/0')), /riporto 2025/);
+});
+
+test('a detailed report can exceed the session byte limit without losing rows or lots', async () => {
+  const transactions = Array.from({ length: 250 }, (_, i) => movement(i + 1, 'acquisto', 'A', String(i + 1)));
+  for (let i = 0; i < 60; i++) transactions.push(swap(i + 251, i % 2 ? 'B' : 'A', i % 2 ? 'A' : 'B', '250'));
+  const saved = exportCsv(session(transactions));
+  const result = calculate(parseCsv(saved), 2026);
+  const blob = exportReportBlob(result.rows);
+  assert.ok(blob.size > 5 * 1024 * 1024);
+  const report = exportReportCsv(result.rows);
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()), Buffer.from(report));
+  assert.equal(report.trimEnd().split('\r\n').length, 311);
+  assert.equal(result.rows.at(-1).lotDetails.length, 250);
+  assert.throws(() => parseCsv(report), /5 MiB/);
+  assert.equal(exportCsv(parseCsv(saved)), saved);
 });

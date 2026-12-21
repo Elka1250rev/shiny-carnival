@@ -45,6 +45,15 @@
       </section>
       <section class="annual-summary" aria-label="Riepilogo dell’anno selezionato">
         <div id="annual-warnings" class="warning-block annual-warnings" hidden></div>
+        <div class="form-field loss-decision" id="loss-decision" hidden>
+          <label for="loss-2025">Riporto della minusvalenza 2025 nel 2026</label>
+          <select id="loss-2025" aria-describedby="loss-help">
+            <option value="pending">Da verificare · esclusa per ora</option>
+            <option value="include">Confermo che è dichiarata e utilizzabile</option>
+            <option value="exclude">Escludi dal calcolo 2026</option>
+          </select>
+          <small id="loss-help">Verifica l’importo nella dichiarazione 2025. Se la perdita cambia, dovrai confermare di nuovo. Salva la sessione CSV per conservare la scelta.</small>
+        </div>
         <div class="metric-grid">
           <article class="metric metric-accent"><div class="metric-label">Imposta stimata <span class="rate-badge" id="metric-rate">33%</span></div><strong id="metric-tax">0,00 €</strong><div class="metric-caption" id="metric-tax-caption">Imposta sostitutiva · anno 2026</div></article>
           <article class="metric"><div class="metric-label">Risultato fiscale netto</div><strong id="metric-net">0,00 €</strong><div class="metric-caption" id="metric-net-caption">Plusvalenze e proventi meno minusvalenze</div></article>

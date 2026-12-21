@@ -1,3 +1,4 @@
+import { validLossDecision } from './session-rules.js';
 import { readCsvRecords } from './csv-reader.js';
 import { EXCHANGE_CSV_COLUMNS } from './exchange-csv.js';
 
@@ -196,6 +197,14 @@ function parseExtended(raw, line, validator = extendedFields) {
   return validator(parsed, line);
 }
 
+function configurationFields(value, line) {
+  objectFields(value, ['loss2025'], 'dati_estesi della configurazione', line);
+  if (!validLossDecision(value.loss2025)) {
+    throw error(line, 'dati_estesi della configurazione deve essere vuoto oppure contenere una scelta valida sul riporto 2025.');
+  }
+  return value;
+}
+
 function initialExtended(value, line) {
   objectFields(value, ['basisMethod'], 'dati_estesi del lotto iniziale', line);
   if (Object.hasOwn(value, 'basisMethod') && value.basisMethod !== 'estimated_average') throw error(line, 'basisMethod del lotto iniziale deve essere estimated_average.');
@@ -230,7 +239,8 @@ export function parseCsv(text) {
     if (row.versione !== String(version)) throw error(line, `versione CSV non supportata: ${row.versione || '(vuota)'}.`);
     const common = ['versione', 'tipo'];
     if (row.tipo === 'configurazione') {
-      rejectUnused(row, [...common, 'data'], line);
+      rejectUnused(row, [...common, 'data', ...(version === 2 ? ['dati_estesi'] : [])], line);
+      if (version === 2) Object.assign(dataset, parseExtended(row.dati_estesi, line, configurationFields));
       if (configurationFound) throw error(line, 'è ammessa una sola riga configurazione.');
       configurationFound = true;
       dataset.openingDate = dateField(row.data, 'data', line);
@@ -283,9 +293,10 @@ function quoted(value) {
   return `"${String(value).replaceAll('"', '""')}"`;
 }
 
+const csvLine = fields => fields.map(quoted).join(';') + '\r\n';
+
 function writeCsv(columns, rows) {
-  const lines = [columns, ...rows].map(row => row.map(quoted).join(';'));
-  const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+  const csv = '\uFEFF' + [columns, ...rows].map(csvLine).join('');
   if (new TextEncoder().encode(csv).byteLength > MAX_BYTES) throw error(1, 'il file supera il limite di 5 MiB.');
   return csv;
 }
@@ -294,14 +305,19 @@ function writeCsv(columns, rows) {
 export function exportCsv(dataset) {
   if (!dataset || ![1, 2].includes(dataset.version)) throw error(1, 'versione del dataset non supportata.');
   const version = dataset.version;
-  if (version === 2) objectFields(dataset, ['version', 'openingDate', 'initialLots', 'transactions', 'carryLosses'], 'dataset', 1);
+  if (version === 2) objectFields(dataset, ['version', 'openingDate', 'initialLots', 'transactions', 'carryLosses', 'loss2025'], 'dataset', 1);
   for (const name of ['initialLots', 'transactions', 'carryLosses']) {
     if (!Array.isArray(dataset[name])) throw error(1, `il campo ${name} deve essere un elenco.`);
   }
   const count = dataset.initialLots.length + dataset.transactions.length + dataset.carryLosses.length;
   if (count > MAX_RECORDS) throw error(1, 'il file supera il limite di 5000 record di dati.');
   const openingDate = dateField(dataset.openingDate, 'data', 2);
-  const rows = [[version, 'configurazione', '', openingDate, '', '', '', '', '', '', '', '', ...(version === 2 ? [''] : [])]];
+  let configuration = '';
+  if (Object.hasOwn(dataset, 'loss2025')) {
+    if (version !== 2) throw error(2, 'il riporto della perdita 2025 richiede il formato 2.');
+    configuration = JSON.stringify(configurationFields({ loss2025: dataset.loss2025 }, 2));
+  }
+  const rows = [[version, 'configurazione', '', openingDate, '', '', '', '', '', '', '', '', ...(version === 2 ? [configuration] : [])]];
   for (const lot of dataset.initialLots) {
     const line = rows.length + 2;
     if (version === 2) objectFields(lot, ['id', 'asset', 'acquiredOn', 'order', 'quantity', 'unitCost', 'basisMethod'], 'lotto iniziale', line);
@@ -356,11 +372,22 @@ const REPORT_AMOUNTS = [
 
 /** Export the flat calculation rows. This report is distinct from input CSV. */
 export function exportReportCsv(rows) {
+  return [...reportCsvLines(rows)].join('');
+}
+
+// Only the reloadable session must fit the input byte limit. Avoid creating
+// a second, giant string when the browser downloads detailed lot histories.
+export function exportReportBlob(rows) {
+  return new Blob([...reportCsvLines(rows)], { type: 'text/csv;charset=utf-8' });
+}
+
+function* reportCsvLines(rows) {
   if (!Array.isArray(rows)) throw error(1, 'il prospetto deve essere un elenco di operazioni.');
   if (rows.length > MAX_RECORDS) throw error(1, 'il prospetto supera il limite di 5000 record.');
   const extended = rows.some(row => !['acquisto', 'vendita'].includes(row.type) || EXTENDED_FIELDS.some(name => Object.hasOwn(row, name)));
   const columns = extended ? [...REPORT_COLUMNS, ...EXTENDED_REPORT_COLUMNS] : REPORT_COLUMNS;
-  return writeCsv(columns, rows.map((row, index) => {
+  yield '\uFEFF' + csvLine(columns);
+  for (const [index, row] of rows.entries()) {
     const line = index + 2;
     if (!TRANSACTION_TYPES.includes(row.type)) throw error(line, 'tipo di transazione non valido nel prospetto.');
     const amounts = REPORT_AMOUNTS.map(name => {
@@ -381,9 +408,9 @@ export function exportReportCsv(rows) {
         } else extra.push(decimalField(value, name, line, false, false));
       }
     }
-    return [textField(row.id, 'id', line), dateField(row.date, 'data', line), integerField(row.order, 'ordine', line),
-      row.type, textField(row.asset, 'cripto', line), ...amounts, JSON.stringify(row.lotDetails ?? []), ...extra];
-  }));
+    yield csvLine([textField(row.id, 'id', line), dateField(row.date, 'data', line), integerField(row.order, 'ordine', line),
+      row.type, textField(row.asset, 'cripto', line), ...amounts, JSON.stringify(row.lotDetails ?? []), ...extra]);
+  }
 }
 
 export const importers = Object.freeze([
