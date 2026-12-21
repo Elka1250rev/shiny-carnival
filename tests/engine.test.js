@@ -123,8 +123,8 @@ test('annual tax consumes oldest eligible losses and carries the residual across
   assert.equal(year2025.holdings[0].quantity, '0');
 });
 
-test('a loss incurred in 2025 offsets a gain in 2026', () => {
-  const input = dataset({ transactions: [
+test('a confirmed loss incurred in 2025 offsets a gain in 2026', () => {
+  const input = dataset({ version: 2, loss2025: { decision: 'include', basis: '100/1' }, transactions: [
     buy('purchase-2025', { unitPrice: '100' }), sell('sale-2025', { order: 2, unitPrice: '0' }),
     buy('purchase-2026', { date: '2026-02-01', unitPrice: '0' }), sell('sale-2026', { date: '2026-02-01', order: 2, unitPrice: '150' }),
   ] });

@@ -442,7 +442,7 @@ test('imported commissions preserve original unit, currency and every EUR digit 
 });
 
 test('separate commission disposals are identified once and do not duplicate the original fee', () => {
-  const original = { line: 2, values: { fee_amount: '0.0100', fee_currency: 'BNB', fee_value_EUR: '3.000' }, decisions: { feePolicy: 'separate_taxable_disposal' } };
+  const original = { line: 2, values: { id: 'purchase', fee_amount: '0.0100', fee_currency: 'BNB', fee_value_EUR: '3.000' }, decisions: { feePolicy: 'separate_taxable_disposal' } };
   const input = dataset({ version: 2, initialLots: [lot('bnb', { asset: 'BNB', quantity: '0.01', unitCost: '100' })], transactions: [
     buy('purchase', { source: original }),
     sell('fee-disposal', { order: 2, asset: 'BNB', quantity: '0.01', unitPrice: '0', totalEur: '3', source: { ...structuredClone(original), derived: true } }),

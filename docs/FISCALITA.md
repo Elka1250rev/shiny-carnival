@@ -50,6 +50,8 @@ Per le permute neutrali il sito richiede una scelta esplicita fra conservare le 
 
 La classificazione nell'importatore avviene per coppia di asset e vale per le righe di quella coppia. Se la stessa coppia richiede trattamenti diversi, occorre riconciliare i dati prima dell'importazione. Non è disponibile un riconoscimento automatico di NFT, security token, EMT o altri regimi speciali.
 
+A parità di data e sequenza delle porzioni ricevute nella stessa permuta, il motore conserva la precedenza LIFO dei lotti ceduti. Le permute successive a data storica mantengono questa precedenza anche se le porzioni vengono trasferite separatamente. È un criterio tecnico di ordinamento, da distinguere dalla scelta fiscale della data.
+
 ## Premi EARN e proventi da detenzione
 
 L'art. 68, comma 9-bis, ultimo periodo, assoggetta i proventi da detenzione a tassazione nel periodo della percezione senza deduzioni. La circolare 30/E, § 3.1, p. 51, comprende lo staking e richiede il **provento lordo**, anche se la piattaforma trattiene una commissione. I proventi in natura si valorizzano secondo l'art. 9 TUIR.
@@ -69,6 +71,8 @@ Un saldo positivo viene compensato con le minusvalenze crypto già dichiarate e 
 Per perdite originate fino al 2024, il requisito storico dell'eccedenza di 2.000 euro riguarda la perdita originaria dichiarata. Un residuo oggi più basso non viene per questo eliminato: occorre verificarne l'effettiva disponibilità. Un saldo negativo del periodo è mostrato come perdita potenzialmente riportabile; il suo utilizzo dipende dalla corretta dichiarazione.
 
 L'imponibile non negativo è moltiplicato per l'aliquota dell'anno. L'aritmetica interna è esatta; l'imposta finale è arrotondata ai centesimi, con metà centesimo verso l'alto. I totali EUR importati sono conservati direttamente, senza ricostruirli da prezzi unitari arrotondati.
+
+Se la sessione calcola una perdita nel 2025, il riepilogo la esclude dalla compensazione 2026 finché l’utente non ne conferma la dichiarazione e l’utilizzabilità. Il PDF indica la scelta. Il CSV della sessione la conserva insieme all’importo esatto. Modifiche che cambiano l’importo richiedono una nuova decisione. Restano distinti i residui già dichiarati inseriti manualmente all’apertura.
 
 ## Saldi aggregati con prezzo medio storico stimato
 

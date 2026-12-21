@@ -50,6 +50,12 @@ Per riconoscere una commissione in una terza crypto si considerano soltanto le v
 
 L'anteprima è paginata e consente di rettificare i dati della singola riga. I totali EUR esatti sono conservati direttamente: nessun totale è ricostruito da un prezzo unitario arrotondato. Per una permuta neutrale non si inserisce un nuovo costo al valore di mercato: viene trasferito quello storico dei lotti ceduti.
 
+## Controlli su euro e commissioni collegate
+
+Se un acquisto comporta un addebito positivo in EUR o una vendita un accredito positivo in EUR, il totale fiscale deve essere positivo. Se il controvalore vale zero, usa **Rettifica dati fiscali** sulla riga indicata. Il sito conserva il dato originale e usa il totale verificato. Anche alla riapertura di una sessione con questi dati di origine, un totale nullo blocca il caricamento.
+
+La cessione separata della commissione e il movimento principale condividono l’ID di origine. Quando elimini uno dei due movimenti il sito mostra entrambi, poi verifica l’intero portafoglio prima di applicare la cancellazione congiunta. Se in una vecchia sessione una delle righe manca o i dati della commissione sono incoerenti, conserva il file e ricostruisci la coppia a partire dai dati della piattaforma.
+
 ## Situazione iniziale ed errori
 
 Il CSV non prova un saldo iniziale nullo né un costo fiscale zero. Inserire nella situazione iniziale i lotti residui documentati prima della prima operazione, con costo fiscale esclusi gli oneri. I vecchi dati in cui le commissioni erano incorporate nei lotti iniziali richiedono una revisione manuale.

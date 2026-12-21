@@ -1,6 +1,7 @@
+import { feeGroupId } from './session-rules.js';
 import { Decimal } from './decimal.js';
 import { calculate } from './engine.js';
-import { exportCsv, exportReportCsv, parseImport } from './csv.js';
+import { exportCsv, exportReportBlob, parseImport } from './csv.js';
 import { bindTransactionOrder } from './transaction-order.js';
 import { createImportSession } from './import-session.js';
 import { parseExchangeCsv } from './exchange-csv.js';
@@ -112,6 +113,8 @@ function confirm(title, description, action, button = 'Conferma') {
 function commit(next, message) {
   const nextYear = Math.max(selectedYear, Number(next.openingDate.slice(0, 4)));
   const computed = calculate(next, nextYear);
+  // Never reuse a previous confirmation if editing or importing changed the loss.
+  if (next.loss2025 && next.loss2025.basis !== computed.tax.loss2025?.basis) delete next.loss2025;
   // A temporary session must remain exportable in the recoverable format.
   exportCsv(next);
   pdfDownload.reset();
@@ -159,6 +162,8 @@ function render() {
   const carry = tax.remainingLosses.map(loss => `<div><strong>${money(loss.displayAmount ?? loss.amount)}</strong> da ${loss.originYear} · scadenza ${loss.expiresYear}</div>`).join('');
   const expired = tax.expiredLosses.map(loss => `<div>Residuo ${loss.originYear} scaduto: ${money(loss.displayAmount ?? loss.amount)}</div>`).join('');
   $('carry-summary').innerHTML = carry || expired ? `<div>Minusvalenze residue / scadute</div>${carry}${expired}` : '';
+  $('loss-decision').hidden = !tax.loss2025;
+  $('loss-2025').value = tax.loss2025?.decision ?? 'pending';
   $('annual-warnings').hidden = !result.warnings.length;
   $('annual-warnings').innerHTML = result.warnings.map(escapeHtml).join('<br>');
   renderLedger();
@@ -313,12 +318,19 @@ function saveEntry(event) {
   }
 }
 function deleteRecord(kind, recordId) {
-  confirm('Eliminare questa riga?', 'Il portafoglio sarà ricalcolato. L’eliminazione viene applicata solo se le operazioni rimanenti restano valide.', () => {
+  const row = dataset[kind].find(item => item.id === recordId);
+  if (!row) return;
+  const group = kind === 'transactions' && feeGroupId(row);
+  const title = group ? 'Eliminare operazione e commissione?' : 'Eliminare questa riga?';
+  const details = group ? dataset.transactions.filter(item => feeGroupId(item) === group)
+    .map(item => (item.source.derived ? 'Commissione' : operationLabel(item)) + ' ' + quantity(item.quantity) + ' ' + item.asset + ' (' + item.id + ')')
+    .join(' · ') + '. Le due righe saranno eliminate insieme. ' : '';
+  confirm(title, details + 'L’eliminazione viene applicata solo se le operazioni rimanenti restano valide.', () => {
     const next = structuredClone(dataset);
-    next[kind] = next[kind].filter(item => item.id !== recordId);
+    next[kind] = next[kind].filter(item => group ? feeGroupId(item) !== group : item.id !== recordId);
     try { commit(next, 'Riga eliminata e calcoli aggiornati.'); }
     catch (error) { notify(errorText(error), true); }
-  }, 'Elimina e ricalcola');
+  }, group ? 'Elimina entrambe e ricalcola' : 'Elimina e ricalcola');
 }
 function showDetails(recordId) {
   const row = result.rows.find(item => item.id === recordId);
@@ -337,7 +349,7 @@ function showDetails(recordId) {
   showDialog('detail-dialog');
 }
 function download(content, filename) {
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+  const blob = content instanceof Blob ? content : new Blob([content], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -468,6 +480,19 @@ document.addEventListener('keydown', event => {
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => $(button.dataset.close).close()));
 ['open-rules', 'scope-rules'].forEach(name => $(name).addEventListener('click', () => showDialog('rules-dialog')));
+$('loss-2025').addEventListener('change', event => {
+  const loss = result.tax.loss2025;
+  if (!loss) return;
+  const next = structuredClone(dataset);
+  const decision = event.target.value;
+  if (decision === 'pending') delete next.loss2025;
+  else {
+    next.version = 2;
+    next.loss2025 = { decision, basis: loss.basis };
+  }
+  try { commit(next, 'Riporto aggiornato. Salva la sessione CSV per conservare la scelta.'); }
+  catch (error) { event.target.value = loss.decision; notify(errorText(error), true); }
+});
 $('tax-year').addEventListener('change', () => {
   pdfDownload.reset();
   selectedYear = Number($('tax-year').value);
@@ -493,7 +518,14 @@ $('config-button').addEventListener('click', () => openEntry('config'));
 $('clear-button').addEventListener('click', () => confirm('Svuotare la sessione?', 'Tutti i dati inseriti verranno rimossi dalla pagina. Per conservarli, esporta il CSV prima di procedere.', () => { selectedYear = 2026; view = 'transactions'; $('asset-filter').value = ''; $('show-all-years').checked = false; commit(freshDataset(), 'Sessione svuotata.'); }, 'Svuota sessione'));
 $('confirm-action').addEventListener('click', () => { $('confirm-dialog').close(); const action = confirmationAction; confirmationAction = null; action?.(); });
 ['export-button', 'privacy-export'].forEach(name => $(name).addEventListener('click', exportSession));
-$('report-button').addEventListener('click', () => { download(exportReportCsv(result.rows), 'criptoconti-prospetto-operazioni.csv'); notify('Prospetto di tutte le operazioni esportato. Per riprendere la sessione usa “Salva sessione CSV”.'); });
+$('report-button').addEventListener('click', () => {
+  try {
+    download(exportReportBlob(result.rows), 'criptoconti-prospetto-operazioni.csv');
+    notify('Prospetto di tutte le operazioni esportato. Per riprendere la sessione usa “Salva sessione CSV”.');
+  } catch (error) {
+    notify('Prospetto non generato. Usa “Salva sessione CSV” per conservare i dati. ' + errorText(error), true);
+  }
+});
 $('pdf-button').addEventListener('click', exportPdf);
 $('demo-button').addEventListener('click', loadExample);
 $('template-button').addEventListener('click', () => download(exportCsv(exampleDataset()), 'criptoconti-esempio.csv'));

@@ -82,6 +82,21 @@ export async function verifyThirdAssetFee({ page, label, activateButton, importD
   assert.equal(result.rows.find(row => row.id === fee.id).fiscalResult, '2.8');
   await importDataset(page, imported, '', 2);
   assert.deepEqual(parseCsv(await downloadSession(page, 'third-asset-fee-' + label + '-recovered')), imported);
+  // Both entry points must identify the pair, allow cancellation and remove
+  // both rows in a single validated change, preserving unrelated holdings.
+  for (const id of [reward.id, fee.id]) {
+    const remove = page.locator(`[data-delete="${id}"]:visible`);
+    await tap(remove);
+    const description = await page.locator('#confirm-description').textContent();
+    assert.ok(description.includes(reward.id) && description.includes(fee.id));
+    await tap(page.locator('#confirm-dialog').getByRole('button', { name: 'Annulla', exact: true }));
+    assert.equal(await remove.isVisible(), true);
+    await tap(remove);
+    await tap(page.locator('#confirm-action'));
+    const after = parseCsv(await downloadSession(page, 'paired-delete-' + label + '-' + id));
+    assert.deepEqual(after, { ...imported, transactions: [] });
+    await importDataset(page, imported, '', 2);
+  }
   results.push({ name: 'third-asset-fee-' + label, zeroSentLegDoesNotHideFee: true, explicitFeeDecision: true,
     missingFeeInventoryShown: true, originalSourcePreserved: true, exactFeeDebit: true, csvRecovery: true });
   console.log(`PASS third-asset-fee-${label}: explicit fee choice, inventory diagnostic, separate debit and CSV recovery.`);

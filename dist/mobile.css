@@ -9,6 +9,10 @@
 .year-picker select{min-height:44px}
 .annual-summary{margin-bottom:28px;min-width:0}
 .annual-warnings{margin-bottom:14px;border:1px solid #e8dbb5;border-radius:10px;font-size:13px}
+#confirm-description,.annual-warnings{overflow-wrap:anywhere}
+.loss-decision{max-width:620px;margin:0 0 18px;min-width:0}
+.loss-decision select{width:100%;min-width:0;min-height:44px}
+.loss-decision small{line-height:1.55}
 .annual-summary .metric-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px}
 .metric-label{font-size:13px;color:#566650}
 .metric-caption{font-size:12px;color:#61705a;line-height:1.6}

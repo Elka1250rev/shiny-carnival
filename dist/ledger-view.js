@@ -35,7 +35,7 @@ export function assetCell(asset) {
 }
 const typeLabel = type => ({ acquisto: 'Acquisto', vendita: 'Vendita', permuta_neutrale: 'Permuta neutrale', permuta_imponibile: 'Permuta imponibile', provento: 'Provento da detenzione', deposito_eur: 'Deposito EUR' })[type] || type;
 const documentedPrize = row => row.source?.decisions?.rewardTreatment === 'documented_acquisition' && !row.source.derived;
-export const operationLabel = row => documentedPrize(row) ? 'Premio · costo documentato' : typeLabel(row.type);
+export const operationLabel = row => row.source?.derived ? 'Cessione commissione' : documentedPrize(row) ? 'Premio · costo documentato' : typeLabel(row.type);
 export const fiscalLabel = row => documentedPrize(row) ? 'Altri obblighi fiscali da verificare' : row.fiscalKind === 'neutral' ? 'Costo storico trasferito: nessun realizzo' : row.fiscalKind === 'income' ? 'Provento imponibile alla percezione' : row.fiscalKind === 'fiat' ? 'Movimento informativo' : row.fiscalKind === 'capital_gain' ? 'Costo fiscale LIFO ' + money(rowAmount(row, 'costBasis')) : 'Nessun realizzo fiscale';
 export function actionButtons(recordId, kind, details = false, readOnly = false) {
   const safeId = escapeHtml(recordId);

@@ -443,3 +443,39 @@ test('a synthetic 1,401-row history needs documented opening holdings and surviv
   assert.deepEqual(reviewed, reviewedBefore, 'Reusing the review after supplying opening holdings must preserve every choice.');
   assert.deepEqual(input, sourceBefore, 'Neither failed nor successful conversion may alter the source history.');
 });
+
+test('a positive EUR movement needs a positive verified total, including when restoring a session', () => {
+  for (const row of [
+    sourceRow({ sent_value_EUR: '0.00' }),
+    sourceRow({ type: 'Sell', sent_currency: 'ALFA', sent_amount: '1', received_currency: 'EUR',
+      received_amount: '150', received_value_EUR: '0' })
+  ]) {
+    const current = dataset({ initialLots: [
+      { id: 'lot', asset: 'ALFA', quantity: '1', unitCost: '100', acquiredOn: '2024-01-01', order: 1 }
+    ] });
+    const convert = totalEur => convertExchangeCsv(parsed([row]), current,
+      options(totalEur ? { overrides: { [row.id]: { totalEur } } } : {})).dataset;
+    assert.throws(() => convert(), /Riga 2.*Controvalore EUR.*Rettifica/);
+    assert.throws(() => convert('0.000'), /Controvalore EUR/);
+    const restored = parseCsv(exportCsv(convert('150')));
+    assert.deepEqual(restored.transactions[0].source.values, row);
+    assert.equal(calculate(restored, 2025).tax.net, row.type === 'Sell' ? '50' : '0');
+    restored.transactions[0].totalEur = '0';
+    assert.ok(validateDataset(restored).some(error => error.message.includes('Controvalore EUR')));
+  }
+});
+
+test('a fee and its parent stay paired by source id after export, even for long identifiers', () => {
+  const parent = sourceRow({ id: 'a'.repeat(64), fee_currency: 'BNB', fee_amount: '1', fee_value_EUR: '30' });
+  const input = convertExchangeCsv(parsed([parent]), dataset({ initialLots: [
+    { id: 'lot', asset: 'BNB', quantity: '1', unitCost: '10', acquiredOn: '2024-01-01', order: 1 }
+  ] }), options({ thirdAssetFees: 'separate_taxable_disposal' })).dataset;
+  const restored = parseCsv(exportCsv(input));
+  assert.equal(calculate(restored, 2025).tax.net, '20');
+  const [main, fee] = restored.transactions;
+  for (const transactions of [[main], [fee], [main, { ...fee, totalEur: '1' }], [main, { ...fee, order: 4 }],
+    [main, fee, { ...fee, id: 'duplicate', order: 3 }]]) {
+    const errors = validateDataset(parseCsv(exportCsv({ ...restored, transactions })));
+    assert.ok(errors.some(error => error.message.includes('commissione separata')));
+  }
+});
