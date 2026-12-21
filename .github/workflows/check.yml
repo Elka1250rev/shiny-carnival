@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Test
@@ -25,13 +25,13 @@ jobs:
 
   mobile-browser:
     name: Interfaccia mobile in Chrome
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Playwright per i test
@@ -42,7 +42,7 @@ jobs:
         run: npm run test:mobile-browser
       - name: Anteprime e risultati delle prove
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mobile-browser-checks
           path: /tmp/criptoconti-mobile-checks
@@ -51,13 +51,13 @@ jobs:
 
   pdf-browser:
     name: PDF in Chrome
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Strumenti di verifica PDF
@@ -73,7 +73,7 @@ jobs:
         run: npm run test:pdf-browser
       - name: PDF e anteprime dei casi di prova
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pdf-browser-checks
           path: /tmp/criptoconti-pdf-checks
